@@ -1,0 +1,4 @@
+-r requirements.txt
+mlflow>=3.7,<4
+torch-pruning>=1.6,<2
+nvidia-modelopt>=0.48,<1

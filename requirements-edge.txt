@@ -1,0 +1,9 @@
+-r requirements-pipeline.txt
+torch>=2.11,<3
+torchao>=0.18,<0.19
+# Compatible with the StableHLO version supported by litert-converter 0.5.
+jax==0.8.3
+litert-converter>=0.5,<0.6
+litert-torch>=0.10,<0.11
+litert-quantizer>=0.11,<0.12
+ai-edge-litert>=2.3,<3
