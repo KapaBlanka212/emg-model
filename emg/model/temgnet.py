@@ -18,8 +18,18 @@ class TEMGNet4(nn.Module):
         self.position = nn.Parameter(torch.empty(1, 1 + window // channels, width))
         nn.init.normal_(self.cls, std=0.02)
         nn.init.normal_(self.position, std=0.02)
-        self.encoder = nn.TransformerEncoderLayer(width, heads, ff_dim, dropout=dropout, activation='gelu',
-                                                  norm_first=True, batch_first=True)
+        layer = nn.TransformerEncoderLayer(
+            width, heads, ff_dim,
+            dropout=dropout,
+            activation="gelu",
+            norm_first=True,
+            batch_first=True,
+        )
+        self.encoder = nn.TransformerEncoder(
+            layer,
+            num_layers=8,
+            enable_nested_tensor=False,
+        )
         self.output_norm = nn.LayerNorm(width)
         self.head = nn.Linear(width, classes)
 
