@@ -27,7 +27,7 @@ class TEMGNet4(nn.Module):
         )
         self.encoder = nn.TransformerEncoder(
             layer,
-            num_layers=8,
+            num_layers=3,
             enable_nested_tensor=False,
         )
         self.output_norm = nn.LayerNorm(width)
