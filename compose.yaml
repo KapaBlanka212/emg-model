@@ -1,0 +1,27 @@
+services:
+  api:
+    build: ./api
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - type: bind
+        source: ${MODEL_FILE:-./artifacts/model.onnx}
+        target: /models/model.onnx
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yaml:/etc/prometheus/alerts.yml:ro
+      - metrics:/prometheus
+    restart: unless-stopped
+
+volumes:
+  metrics:
