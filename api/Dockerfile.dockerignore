@@ -1,0 +1,7 @@
+*
+!pyproject.toml
+!uv.lock
+!api/
+api/*
+!api/app.py
+!api/schemas.py
