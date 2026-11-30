@@ -1,10 +1,14 @@
 import os
 import tempfile
 import unittest
+from errno import ENOSPC
 from importlib.util import find_spec
+from io import BytesIO
 from pathlib import Path
+from shutil import copyfileobj
 from types import SimpleNamespace
 from unittest.mock import patch
+from zipfile import ZipExtFile, ZipFile
 
 import numpy as np
 import onnxruntime as ort
@@ -25,6 +29,7 @@ from emg.utils.dataset import (
     load_prepared,
     repetition_index,
 )
+from emg.utils.download import download
 from emg.utils.prepare import prepare
 
 
@@ -41,6 +46,79 @@ def synthetic_ninapro(raw, database="DB2"):
 
 
 class PipelineTest(unittest.TestCase):
+    def test_download_keeps_existing_mat_when_extraction_runs_out_of_space(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subject = root / "DB2" / "s1"
+            subject.mkdir(parents=True)
+            recording = subject / "S1_E1_A1.mat"
+            recording.write_bytes(b"original recording")
+            archive = BytesIO()
+            with ZipFile(archive, "w") as bundle:
+                bundle.writestr(recording.name, b"complete recording")
+
+            def urlopen(url, *, timeout):
+                payload = archive.getvalue() if url.endswith(".zip") else b'<a href="s1.zip">s1.zip</a>'
+                return BytesIO(payload)
+
+            def interrupted_copy(source, destination):
+                if isinstance(source, ZipExtFile):
+                    destination.write(source.read(4))
+                    raise OSError(ENOSPC, "No space left")
+                copyfileobj(source, destination)
+
+            with patch("emg.utils.download.urllib.request.urlopen", side_effect=urlopen):
+                with patch("emg.utils.download.shutil.copyfileobj", side_effect=interrupted_copy):
+                    with self.assertRaises(OSError) as failure:
+                        download(root, "DB2", [1])
+                self.assertEqual(failure.exception.errno, ENOSPC)
+                self.assertEqual(recording.read_bytes(), b"original recording")
+                self.assertFalse((subject / "download.json").exists())
+                self.assertFalse((subject.parent / "s1.zip").exists())
+
+                download(root, "DB2", [1])
+                self.assertEqual(recording.read_bytes(), b"complete recording")
+                self.assertTrue((subject / "download.json").is_file())
+
+    def test_prepare_does_not_publish_incomplete_numpy_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw, output = root / "raw", root / "prepared"
+            synthetic_ninapro(raw)
+
+            def interrupted_save(stream, array):
+                stream.write(b"partial array")
+                raise OSError(ENOSPC, "No space left")
+
+            with patch("emg.utils.prepare.np.save", side_effect=interrupted_save):
+                with self.assertRaises(OSError) as failure:
+                    prepare(raw, output, "DB2")
+            self.assertEqual(failure.exception.errno, ENOSPC)
+            self.assertFalse(list(output.glob("*.npy")))
+            self.assertFalse((output / "manifest.json").exists())
+
+    def test_prepare_ignores_macos_sidecars_and_reports_invalid_mat(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = root / "raw"
+            synthetic_ninapro(raw)
+            database = raw / "DB2"
+            metadata = database / "__MACOSX"
+            metadata.mkdir()
+            apple_double = bytes.fromhex("0005160700020000") + bytes(64)
+            (database / "._S1_E1_A1.mat").write_bytes(apple_double)
+            (metadata / "S1_E1_A1.mat").write_bytes(apple_double)
+
+            manifest = prepare(raw, root / "prepared", "DB2")
+            self.assertEqual({row["subject"] for row in manifest["records"]}, {1, 2, 3, 4})
+
+            broken = database / "S5_E1_A1.mat"
+            broken.write_bytes(apple_double)
+            output = root / "failed"
+            with self.assertRaisesRegex(ValueError, r"S5_E1_A1\.mat"):
+                prepare(raw, output, "DB2")
+            self.assertFalse((output / "manifest.json").exists())
+
     @unittest.skipUnless(all(find_spec(name) for name in ("litert_torch", "litert_quantizer", "ai_edge_litert")),
                          "Установите requirements-edge.txt для проверки LiteRT.")
     def test_litert_export_both_transformers_and_emgnet(self):

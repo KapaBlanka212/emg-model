@@ -6,11 +6,11 @@ from tempfile import TemporaryDirectory
 
 
 @contextmanager
-def atomic_path(target):
+def atomic_path(target, *, suffix=""):
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as directory:
-        draft = Path(directory) / target.name
+        draft = Path(directory) / (target.name + suffix)
         yield draft
         os.replace(draft, target)
 

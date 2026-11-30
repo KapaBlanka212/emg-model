@@ -5,7 +5,10 @@ from pathlib import Path
 
 import numpy as np
 from scipy.io import loadmat
+from scipy.io.matlab import MatReadError
 from scipy.signal import butter, sosfilt
+
+from .artifacts import atomic_path
 
 
 def prepare(raw, output, database, window_ms=200, hop_ms=50, channels=8):
@@ -17,11 +20,15 @@ def prepare(raw, output, database, window_ms=200, hop_ms=50, channels=8):
         raise ValueError("Require 0 < hop <= window and 1..8 channels")
     records = []
     sos = butter(4, [20, 450], btype="bandpass", fs=2000, output="sos")
-    for path in sorted((Path(raw) / database).rglob("*.mat")):
-        match = re.search(r"S(\d+)_E1(?:_|\.)", path.name, re.IGNORECASE)
-        if not match:
+    database_root = Path(raw) / database
+    for path in sorted(database_root.rglob("*.mat")):
+        match = re.match(r"S(\d+)_E1(?:_|\.)", path.name, re.IGNORECASE)
+        if not match or "__MACOSX" in path.relative_to(database_root).parts or not path.is_file():
             continue
-        mat = {k.lower(): v for k, v in loadmat(path).items()}
+        try:
+            mat = {k.lower(): v for k, v in loadmat(path).items()}
+        except (MatReadError, OSError, ValueError, NotImplementedError) as error:
+            raise ValueError(f"Не удалось прочитать файл Ninapro {path}: {error}") from error
         signal = np.asarray(mat["emg"], dtype=np.float32)
         if signal.ndim != 2 or signal.shape[1] < channels or not np.isfinite(signal).all():
             raise ValueError(f"Invalid EMG: {path}")
@@ -35,7 +42,8 @@ def prepare(raw, output, database, window_ms=200, hop_ms=50, channels=8):
         key = f"{database}_s{subject}_{path.stem}"
         # Causal filtering runs continuously through a recording, before windowing.
         filtered = sosfilt(sos, signal[:, :channels], axis=0).astype(np.float32)
-        np.save(output / f"{key}.npy", filtered)
+        with atomic_path(output / f"{key}.npy", suffix=".part") as draft, draft.open("wb") as stream:
+            np.save(stream, filtered)
         # Whole constant-label/repetition segments are the atomic split units.
         boundaries = np.r_[0, np.flatnonzero((np.diff(labels) != 0) | (np.diff(repetitions) != 0)) + 1, len(labels)]
         record_begin = len(records)
@@ -70,5 +78,6 @@ def prepare(raw, output, database, window_ms=200, hop_ms=50, channels=8):
         raise ValueError("No E1 MAT recordings found. Download subjects first.")
     manifest = {"database": database, "fs": 2000, "channels": channels, "window": size, "hop": hop,
                     "classes": list(range(18)), "filter": "causal Butterworth order 4, 20-450 Hz", "records": records}
-    (output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with atomic_path(output / "manifest.json") as draft, draft.open("w", encoding="utf-8") as stream:
+        json.dump(manifest, stream)
     return manifest
