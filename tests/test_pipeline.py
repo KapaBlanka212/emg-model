@@ -144,7 +144,7 @@ class PipelineTest(unittest.TestCase):
                 {"name": "temg", "architecture": "temgnet4", "width": 8},
                 {"name": "cnn", "architecture": "emgnet", "width": 8},
                 {"name": "cat", "architecture": "catboost"},
-                {"name": "armd", "architecture": "temgnet4", "width": 8, "armd_weight": 0.1},
+                {"name": "patch", "architecture": "transformer", "width": 8},
             ]}
             run = create_run(data, root / "runs", config, device="cpu")
             for name in run.models:

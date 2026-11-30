@@ -27,3 +27,14 @@ def subject_scores(ds, pred, n_classes):
         scores = metrics(ds.labels[mask], pred[mask], n_classes)
         rows.append(dict(subject=int(subject), **{k:v for k,v in scores.items() if np.isscalar(v)}))
     return pd.DataFrame(rows)
+
+
+def log_comparison_metrics(tracker, prefix, table):
+    columns = ["macro_f1"]
+    if "delta_vs_fp32" in table:
+        columns.append("delta_vs_fp32")
+    tracker.log_metrics({
+        f"{prefix}/{variant}/{decision}/{metric}": row[metric]
+        for (variant, decision), row in table.iterrows()
+        for metric in columns
+    })

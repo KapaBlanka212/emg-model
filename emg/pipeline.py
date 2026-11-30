@@ -10,8 +10,8 @@ import pandas as pd
 
 from emg.compare import compare_run
 from emg.edge_export import evaluate_litert, export_variants
-from emg.experiment import create_run, load_model, save_network, train_model
-from emg.metrics import subject_scores
+from emg.experiment import create_run, load_model, save_model_checkpoint, train_model
+from emg.metrics import log_comparison_metrics, subject_scores
 from emg.model.compression import train_compressed
 from emg.train import infer
 from emg.tuning import tune_run
@@ -27,6 +27,7 @@ def sha256(path):
 
 
 def code_revision():
+    """Record the Git commit and whether the run used uncommitted changes."""
     try:
         options = {"cwd": Path(__file__).resolve().parent, "text": True, "stderr": subprocess.DEVNULL}
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], **options).strip()
@@ -34,12 +35,6 @@ def code_revision():
         return {"git_commit": commit, "git_dirty": str(dirty).lower()}
     except (OSError, subprocess.CalledProcessError):
         return {"git_commit": "unknown", "git_dirty": "unknown"}
-
-
-def _log_scores(tracker, prefix, table):
-    columns = ["macro_f1", *(["delta_vs_fp32"] if "delta_vs_fp32" in table else [])]
-    tracker.log_metrics({f"{prefix}/{variant}/{decision}/{metric}": row[metric]
-                         for (variant, decision), row in table.iterrows() for metric in columns})
 
 
 def run_pipeline(args, tracker):
@@ -70,7 +65,7 @@ def run_pipeline(args, tracker):
                         tracker.log_metric(f"train/{name}/val_macro_f1", row.val_subject_macro_f1, step=int(row.epoch))
                 tracker.log_artifact(str(model_dir / "history.csv"), f"train/{name}")
             for personal, scope, filename in ((False, "source", "comparison"), (True, "held_out", "comparison_held_out")):
-                _log_scores(tracker, scope, compare_run(run, personal=personal))
+                log_comparison_metrics(tracker, scope, compare_run(run, personal=personal))
                 for suffix in ("", "_by_subject", "_by_class"):
                     tracker.log_artifact(str(run.path / f"{filename}{suffix}.csv"))
             test = run.data.dataset("personal_test")
@@ -79,7 +74,7 @@ def run_pipeline(args, tracker):
                 if name == "catboost":
                     continue
                 directory, table = tune_run(run, name, subject=data.target, epochs=args.personal_epochs)
-                _log_scores(tracker, f"personal/{name}", table)
+                log_comparison_metrics(tracker, f"personal/{name}", table)
                 for report in ("tuning_comparison.csv", "tuning_by_class.csv", "tuning.json", "selection.json"):
                     tracker.log_artifact(str(directory / report), f"personal/{name}")
                 variant = read_json(directory / "selection.json")["variant"]
@@ -94,7 +89,7 @@ def run_pipeline(args, tracker):
                             model, history, detail = train_compressed(
                                 run, name, selected, spec, method, args.compression_epochs, args.pruning_fraction,
                             )
-                            save_network(output, model, {**spec, **detail, "variant": method})
+                            save_model_checkpoint(output, model, {**spec, **detail, "variant": method})
                             history.to_csv(output / "history.csv", index=False)
                             tracker.log_artifact(str(output / "history.csv"), f"edge/{name}/{method}")
                         logits = infer(model, run.loader(test), run.device)

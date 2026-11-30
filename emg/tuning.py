@@ -7,7 +7,7 @@ import torch
 from torch import nn
 
 from emg.compare import REPORT_METRICS, rest_threshold, score_rows
-from emg.experiment import save_network
+from emg.experiment import save_model_checkpoint
 from emg.metrics import subject_scores
 from emg.model import Architecture
 from emg.train import Balance, class_weights, infer, seed_all
@@ -27,7 +27,7 @@ def adapt(model, dataset, run, mode, epochs, lr):
     params = dict(adapted.named_parameters())
     head_names = {name for name in params if name.startswith("head.")}
     if not head_names:
-        raise ValueError("Модель должна иметь классификационную голову head.")
+        raise ValueError("Модель должна иметь классификатор head.")
     for name, param in params.items():
         param.requires_grad_(mode is Adaptation.FULL or name in head_names)
     adapted.train(mode is Adaptation.FULL)
@@ -49,21 +49,6 @@ def adapt(model, dataset, run, mode, epochs, lr):
                                 "changed_tensors": len(changed)}
 
 
-def _datasets(run, subject, calibration_rep, test_rep):
-    data = run.data
-    if subject is None:
-        return None, data.dataset("val"), data.dataset("test")
-    if data.protocol in (SplitProtocol.SUBJECTS, SplitProtocol.HELD_OUT_SUBJECT):
-        if subject != data.target:
-            raise ValueError("Укажите целевого участника текущего прогона.")
-        return tuple(data.dataset(split, subject=subject) for split in PERSONAL)
-    holdout = set(data.index.loc[data.index.split.eq("test"), "repetition"])
-    if calibration_rep == test_rep or not {calibration_rep, test_rep} <= holdout:
-        raise ValueError("Калибровка и тест требуют двух различных повторов из глобального test.")
-    return (data.dataset("test", subject=subject, repetition=calibration_rep),
-            data.dataset("val", subject=subject), data.dataset("test", subject=subject, repetition=test_rep))
-
-
 def tune_run(run, name, *, subject=None, calibration_rep=2, test_rep=5, epochs=6, lr=0.0001,
              adaptation=None):
     if min(epochs, lr) <= 0:
@@ -71,7 +56,20 @@ def tune_run(run, name, *, subject=None, calibration_rep=2, test_rep=5, epochs=6
     base, spec = run.load_model(name)
     if Architecture(spec["architecture"]) is Architecture.CAT:
         raise ValueError("Персонализация требует нейросетевую модель.")
-    calibration, val, test = _datasets(run, subject, calibration_rep, test_rep)
+    data = run.data
+    if subject is None:
+        calibration, val, test = None, data.dataset("val"), data.dataset("test")
+    elif data.protocol is SplitProtocol.REPETITIONS:
+        held_out_repetitions = set(data.index.loc[data.index.split.eq("test"), "repetition"])
+        if calibration_rep == test_rep or not {calibration_rep, test_rep} <= held_out_repetitions:
+            raise ValueError("Калибровка и тест требуют двух различных повторов из глобального test.")
+        calibration = data.dataset("test", subject=subject, repetition=calibration_rep)
+        val = data.dataset("val", subject=subject)
+        test = data.dataset("test", subject=subject, repetition=test_rep)
+    else:
+        if subject != data.target:
+            raise ValueError("Укажите целевого участника текущего прогона.")
+        calibration, val, test = (data.dataset(split, subject=subject) for split in PERSONAL)
     val_loader, test_loader = run.loader(val), run.loader(test)
 
     scope = f"s{subject}" if subject is not None else "global"
@@ -79,8 +77,8 @@ def tune_run(run, name, *, subject=None, calibration_rep=2, test_rep=5, epochs=6
     root = run.path / "tuning" / f"{name}_{scope}_{stamp}"
     root.mkdir(parents=True)
     settings = {"base": name, "subject": subject, "epochs": epochs, "lr": lr}
-    if subject is not None and subject == run.data.target:
-        personal_rows = run.data.index[run.data.index.split.isin(PERSONAL)]
+    if subject is not None and subject == data.target:
+        personal_rows = data.index[data.index.split.isin(PERSONAL)]
         settings["repetitions"] = {
             split: sorted(map(int, personal_rows.loc[personal_rows.split.eq(split), "repetition"].unique()))
             for split in PERSONAL
@@ -108,7 +106,7 @@ def tune_run(run, name, *, subject=None, calibration_rep=2, test_rep=5, epochs=6
         variant_spec = {**spec, **details, "target_subject": subject if details["head_changed"] else None,
                         "variant": variant, "base": name, "precision": "fp32",
                         "rest_margin": rest_threshold(val, scores, limit)}
-        save_network(root / "models" / variant, net, variant_spec)
+        save_model_checkpoint(root / "models" / variant, net, variant_spec)
         rows, per_class = score_rows(variant, test, infer(net, test_loader, run.device), val, scores, run.n_classes, limit)
         reports.append(rows.assign(**details))
         class_reports.append(per_class)

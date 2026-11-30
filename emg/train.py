@@ -55,8 +55,7 @@ def infer(model, loader, device):
     return torch.cat(scores).numpy()
 
 
-def fit(model, train, val, n_classes, *, balance, epochs, lr, patience, device, auxiliary_weight=0.0,
-        distillation_weight=0.0):
+def fit(model, train, val, n_classes, *, balance, epochs, lr, patience, device, distillation_weight=0.0):
     if min(epochs, patience, lr) <= 0:
         raise ValueError("Для обучения нужны положительные epochs, patience и lr.")
     if not 0 <= distillation_weight <= 1:
@@ -70,24 +69,22 @@ def fit(model, train, val, n_classes, *, balance, epochs, lr, patience, device, 
     history = []
     for epoch in range(1, epochs + 1):
         model.train()
-        total_losses = np.zeros(2)
+        total_ce = 0.0
         windows = 0
         for x, y in train:
             x, y = x.to(device), y.to(device)
             optimizer.zero_grad(set_to_none=True)
             ce = nn.functional.cross_entropy(model(x), y, weight=weights)
-            auxiliary = model.forecast.loss(model, x) if auxiliary_weight else ce.new_zeros(())
-            loss = ce + auxiliary_weight * auxiliary
+            loss = ce
             if distillation_weight:
                 loss = (1 - distillation_weight) * loss + distillation_weight * model.compute_kd_loss()
             loss.backward()
             optimizer.step()
             windows += len(y)
-            total_losses += np.array([ce.item(), auxiliary.item()]) * len(y)
+            total_ce += ce.item() * len(y)
         pred = infer(model, val, device).argmax(1)
         score = subject_scores(val.dataset, pred, n_classes).macro_f1.mean()
-        history.append({"epoch": epoch, "train_ce": total_losses[0] / windows,
-                            "train_forecast_loss": total_losses[1] / windows,
+        history.append({"epoch": epoch, "train_ce": total_ce / windows,
                             "val_macro_f1": f1_score(val.dataset.labels, pred, labels=range(n_classes),
                                                   average="macro", zero_division=0),
                             "val_subject_macro_f1": score, "lr": optimizer.param_groups[0]["lr"]})
