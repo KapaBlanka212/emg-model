@@ -18,7 +18,14 @@ from prometheus_client import (
     Info,
     generate_latest,
 )
-from pydantic import BaseModel, ConfigDict, FiniteFloat
+
+from api.schemas import (
+    ErrorResponse,
+    HealthResponse,
+    ModelInfoResponse,
+    PredictionRequest,
+    PredictionResponse,
+)
 
 REQUESTS = Counter("emg_predict_requests", "Prediction requests", ["status"])
 REQUEST_TIME = Histogram("emg_predict_duration_seconds", "Prediction request duration")
@@ -30,18 +37,6 @@ CONFIDENCE = Histogram("emg_prediction_confidence", "Softmax probability of the 
 MODEL = Info("emg_model", "Loaded model version and checksum")
 
 
-class Window(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    samples: list[list[FiniteFloat]]
-
-
-class Prediction(BaseModel):
-    model_version: str
-    class_id: int
-    probability: float
-    probabilities: list[float]
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     path = Path(os.getenv("MODEL_PATH", "/models/model.onnx"))
@@ -49,29 +44,25 @@ async def lifespan(app: FastAPI):
     options = ort.SessionOptions()
     options.intra_op_num_threads = 1
     session = ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
-    info = json.loads(session.get_modelmeta().custom_metadata_map["emg"])
-    decision = info.get("decision", "argmax")
-    threshold = info.get("rest_margin")
+    metadata = json.loads(session.get_modelmeta().custom_metadata_map["emg"])
+    info = ModelInfoResponse.model_validate({**metadata, "sha256": hashlib.sha256(data).hexdigest()})
     inp, = session.get_inputs()
     out, = session.get_outputs()
-    window, channels, labels = info["window"], info["channels"], info["class_ids"]
-    if (info["schema"] != 1 or not info["version"] or window < 1 or channels < 1
-            or not labels or len(set(labels)) != len(labels)
-            or decision not in ("argmax", "rest_limit")
-            or decision == "rest_limit" and (labels[0] != 0 or len(labels) < 2
-                                               or not isinstance(threshold, (float, int))
-                                               or not np.isfinite(threshold))
-            or (inp.name, inp.type, inp.shape) != ("samples", "tensor(float)", [1, window, channels])
-            or (out.name, out.type, out.shape) != ("logits", "tensor(float)", [1, len(labels)])):
-        raise ValueError("Incompatible EMG model metadata or ONNX signature")
-    probe = np.zeros((1, window, channels), dtype=np.float32)
+    input_shape = [1, info.window, info.channels]
+    if (inp.name, inp.type, inp.shape) != ("samples", "tensor(float)", input_shape):
+        raise ValueError(f"Expected ONNX input samples with type float32 and shape {input_shape}")
+
+    output_shape = [1, len(info.class_ids)]
+    if (out.name, out.type, out.shape) != ("logits", "tensor(float)", output_shape):
+        raise ValueError(f"Expected ONNX output logits with type float32 and shape {output_shape}")
+
+    probe = np.zeros(input_shape, dtype=np.float32)
     if not np.isfinite(session.run(["logits"], {"samples": probe})[0]).all():
         raise ValueError("Model warm-up produced non-finite logits")
     app.state.session = session
-    app.state.info = {**info, "sha256": hashlib.sha256(data).hexdigest()}
-    MODEL.info({"version": info["version"], "sha256": app.state.info["sha256"],
-                "decision": decision})
-    logging.getLogger("uvicorn.error").info("Loaded EMG model %s (%s)", info["version"], app.state.info["sha256"])
+    app.state.info = info
+    MODEL.info({"version": info.version, "sha256": info.sha256, "decision": info.decision})
+    logging.getLogger("uvicorn.error").info("Loaded EMG model %s (%s)", info.version, info.sha256)
     yield
 
 
@@ -96,18 +87,19 @@ async def monitor_predictions(request: Request, call_next):
 @app.exception_handler(RequestValidationError)
 async def invalid_request(request: Request, error: RequestValidationError):
     # Raw inputs can contain NaN/Inf, which cannot be serialized in a JSON response.
-    return JSONResponse(status_code=422, content={"detail": [
+    body = ErrorResponse(detail=[
         {"loc": item["loc"], "msg": item["msg"]} for item in error.errors()[:3]
-    ]})
+    ])
+    return JSONResponse(status_code=422, content=body.model_dump())
 
 
 @app.get("/health")
-def health():
-    return {"status": "ready", "model_version": app.state.info["version"]}
+def health() -> HealthResponse:
+    return HealthResponse(status="ready", model_version=app.state.info.version)
 
 
-@app.get("/v1/model")
-def model_info():
+@app.get("/v1/model", response_model_exclude_unset=True)
+def model_info() -> ModelInfoResponse:
     return app.state.info
 
 
@@ -116,15 +108,13 @@ def monitoring():
     return Response(content=generate_latest(), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
 
-@app.post("/v1/predict", response_model=Prediction)
-def predict(body: Window, response: Response):
-    info = app.state.info
-    if len(body.samples) != info["window"] or any(len(row) != info["channels"] for row in body.samples):
-        raise HTTPException(422, f"Expected samples[{info['window']}][{info['channels']}]")
-    with np.errstate(over="ignore"):
-        samples = np.asarray(body.samples, dtype=np.float32)[None]
-    if not np.isfinite(samples).all():
-        raise HTTPException(422, "Samples must be finite in float32")
+@app.post("/v1/predict", responses={422: {"model": ErrorResponse}})
+def predict(body: PredictionRequest, response: Response) -> PredictionResponse:
+    info: ModelInfoResponse = app.state.info
+    try:
+        samples = body.as_model_input(info.window, info.channels)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
     started = perf_counter()
     try:
         result = app.state.session.run(["logits"], {"samples": samples})[0]
@@ -138,12 +128,12 @@ def predict(body: Window, response: Response):
     probs = np.exp(logits - logits.max())
     probs /= probs.sum()
     index = int(probs.argmax())
-    if info.get("decision") == "rest_limit":
+    if info.decision == "rest_limit":
         gesture = int(logits[1:].argmax()) + 1
         margin = float(result[0, gesture] - result[0, 0])
-        index = gesture if margin > info["rest_margin"] else 0
-    label = info["class_ids"][index]
+        index = gesture if margin > info.rest_margin else 0
+    label = info.class_ids[index]
     LABELS.labels(class_id=str(label)).inc()
     CONFIDENCE.observe(float(probs[index]))
-    return Prediction(model_version=info["version"], class_id=label,
-                      probability=float(probs[index]), probabilities=probs.tolist())
+    return PredictionResponse(model_version=info.version, class_id=label,
+                              probability=float(probs[index]), probabilities=probs.tolist())

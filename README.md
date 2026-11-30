@@ -282,6 +282,8 @@ TEMGNet4 опередил CatBoost в среднем на 0,0206 macro-F1 и н�
 
 Скачайте выбранный `.onnx` из третьего ноутбука. Из корня репозитория укажите путь к файлу и поднимите сервисы.
 
+Docker устанавливает зависимости из группы `api` в `pyproject.toml` и использует версии из корневого `uv.lock`. Схемы запросов и ответов описаны в [api/schemas.py](api/schemas.py).
+
 ```powershell
 $env:MODEL_FILE = (Resolve-Path .\artifacts\model.onnx).Path
 docker compose up --build -d

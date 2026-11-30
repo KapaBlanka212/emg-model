@@ -169,10 +169,20 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(client.get("/health").status_code, 200)
                 info = client.get("/v1/model").json()
                 self.assertEqual(info["target_subject"], 1)
-                response = client.post("/v1/predict", json={"samples": x.tolist()})
+                schema = client.get("/openapi.json").json()
+                predict = schema["paths"]["/v1/predict"]["post"]
+                self.assertEqual(predict["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+                                 "#/components/schemas/PredictionRequest")
+                self.assertEqual(predict["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+                                 "#/components/schemas/PredictionResponse")
+                samples = x.tolist()
+                response = client.post("/v1/predict", json={"samples": samples})
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["class_id"], predict_labels(expected_scores, info["rest_margin"])[0])
-                self.assertEqual(client.post("/v1/predict", json={"samples": [[0.1]]}).status_code, 422)
+                for invalid in ({"samples": []}, {"samples": [[0.1]]}, {"samples": samples, "extra": 1},
+                                {"samples": [["0"]]}, {"samples": [[1e39, *samples[0][1:]], *samples[1:]]}):
+                    with self.subTest(invalid=repr(invalid)[:80]):
+                        self.assertEqual(client.post("/v1/predict", json=invalid).status_code, 422)
                 scrape = client.get("/metrics").text
                 self.assertIn('emg_predict_requests_total{status="200"}', scrape)
                 self.assertIn('emg_predict_requests_total{status="422"}', scrape)
