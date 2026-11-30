@@ -163,9 +163,18 @@ Patch Transformer лидировал на S2–S40 и занял последн�
 <img src="docs/results/db2-comparison-held-out.png" width="410" alt="DB2. Macro-F1 четырёх базовых моделей на отложенном S1 при argmax и rest_limit">
 
 <details>
-<summary>Кривые обучения DB2</summary>
+<summary>Кривые и журналы базового обучения DB2</summary>
 
 ![DB2. Валидационный macro-F1 нейросетей по эпохам](docs/results/db2-learning-curves.png)
+
+В CSV записаны показатели по эпохам для нейросетей и по числу деревьев для CatBoost. В таблице приведён наибольший средний по участникам macro-F1 на проверочной выборке S2–S40.
+
+| Модель и журнал CSV | Всего эпох или деревьев | Лучшая эпоха или число деревьев | Macro-F1 |
+|---|---:|---:|---:|
+| [TEMGNet4](docs/results/db2-training/temgnet4.csv) | 50 | 48 | 0,4657 |
+| [Patch Transformer](docs/results/db2-training/patch.csv) | 50 | 47 | 0,5183 |
+| [EMGNet](docs/results/db2-training/emgnet.csv) | 32 | 22 | 0,4350 |
+| [CatBoost](docs/results/db2-training/catboost.csv) | 400 | 400 | 0,4488 |
 
 </details>
 
@@ -200,11 +209,11 @@ Patch Transformer лидировал на S2–S40 и занял последн�
 
 В отдельном эксперименте `known_subject_repetitions` все 40 участников присутствовали в обучении и валидации. На повторе 6 получены следующие значения macro-F1 по `validation_ablation.csv` и `validation_by_subject.csv`.
 
-| Модель (`sqrt_ce`) | Среднее по 40 участникам | Медиана |
+| Модель (`sqrt_ce`) и журнал CSV | Среднее по 40 участникам | Медиана |
 |---|---:|---:|
-| TEMGNet4 | **0,4703** | **0,4665** |
-| CatBoost | 0,4497 | 0,4537 |
-| EMGNet | 0,4215 | 0,4216 |
+| [TEMGNet4](docs/results/db2-known-subject-training/temgnet4.csv) | **0,4703** | **0,4665** |
+| [CatBoost](docs/results/db2-known-subject-training/catboost.csv) | 0,4497 | 0,4537 |
+| [EMGNet](docs/results/db2-known-subject-training/emgnet.csv) | 0,4215 | 0,4216 |
 
 TEMGNet4 опередил CatBoost в среднем на 0,0206 macro-F1 и набрал наибольший F1 среди трёх моделей у 23 из 40 участников. В этом архиве доступны только валидационные метрики. Оценка переноса на нового участника ограничена S1. Метрики INT8 и задержки инференса в этих прогонах отсутствуют.
 
@@ -227,9 +236,18 @@ TEMGNet4 опередил CatBoost в среднем на 0,0206 macro-F1 и н�
 <img src="docs/results/db3-comparison-held-out.png" width="410" alt="DB3. Macro-F1 четырёх базовых моделей на отложенном S1 при argmax и rest_limit">
 
 <details>
-<summary>Кривые обучения DB3</summary>
+<summary>Кривые и журналы базового обучения DB3</summary>
 
 ![DB3. Валидационный macro-F1 нейросетей по эпохам](docs/results/db3-learning-curves.png)
+
+В таблице приведён наибольший средний по участникам macro-F1 на проверочной выборке S2–S11.
+
+| Модель и журнал CSV | Всего эпох или деревьев | Лучшая эпоха или число деревьев | Macro-F1 |
+|---|---:|---:|---:|
+| [TEMGNet4](docs/results/db3-training/temgnet4.csv) | 50 | 47 | 0,2688 |
+| [Patch Transformer](docs/results/db3-training/patch.csv) | 34 | 24 | 0,3191 |
+| [EMGNet](docs/results/db3-training/emgnet.csv) | 50 | 44 | 0,2968 |
+| [CatBoost](docs/results/db3-training/catboost.csv) | 400 | 400 | 0,2994 |
 
 </details>
 
